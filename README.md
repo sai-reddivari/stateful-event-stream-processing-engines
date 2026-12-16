@@ -1,186 +1,139 @@
 # Aquatic's Streaming Python Test
 
-## Implementation overview
+The application processes a continuous stream of weather observations and reports the highest and lowest temperatures observed at each station on request.
 
-The application processes a continuous stream of weather observations from Chicago beach stations and reports the highest and lowest temperatures observed at each station on request.
-
-The live processor maintains the information required to produce the current report. Optional recording preserves the underlying observations and responses for investigation. A separate historical calculation supports independent verification of the reported results.
+It maintains the information necessary to produce the current report without retaining historical observations. A separate reconciliation example demonstrates how to independently verify the reported results using the original input stream.
 
 ## Running the application
 
-Run these commands from the repository root using the supplied Python 3.11 environment.
+Run the following commands from the repository root using the supplied Python 3.11 environment.
 
-**Run the automated tests, linting and type checks**
+Run the automated tests, linting and type checks.
 
 ```bash
 make test
 ```
 
-**Process the included walkthrough**
+Process the included walkthrough.
 
 ```bash
 venv/bin/python -m interview < examples/walkthrough/input.jsonl
 ```
 
-**Process the same walkthrough with recording enabled**
-
-```bash
-venv/bin/python -m interview --record < examples/walkthrough/input.jsonl
-```
-
-**Reconcile the walkthrough against an independent SQLite calculation**
+Independently reconcile the results.
 
 ```bash
 venv/bin/python examples/walkthrough/reconcile.py
 ```
 
-**Generate a reproducible synthetic dataset**
+## Processing and data handling
 
-```bash
-venv/bin/python -m examples.generate
-```
+The processor consumes messages lazily, in the order received. It maintains each active station's running high and low temperatures and the latest accepted observation timestamp across all stations.
 
-The [generator](examples/generate.py) defaults to 25,000 messages across 30 possible stations using seed `357`. It accepts `--count` and `--seed` and writes input and output files to `examples/simulation/`.
+A snapshot captures the station ranges at the time of the request. Each snapshot is independent of the live aggregation, so subsequent observations cannot change previously issued reports, and consumers can modify their copies without affecting subsequent results.
 
-The generated responses illustrate application behavior. Independent verification is demonstrated separately in the walkthrough.
+A reset acknowledges the latest accepted observation timestamp and clears the aggregation. The next accepted observation establishes a new reporting period.
 
-## Processing and reporting
+### Interpreting the reporting timestamp
 
-`process_events` remains a lazy generator, consuming messages in the order received. Each invocation maintains independent state.
+`asOf` represents the latest accepted observation timestamp across all stations since the beginning of the stream or the most recent reset.
 
-The first accepted observation establishes both the high and low for a station. Subsequent observations update the applicable values. Snapshots contain independent copies of the reported ranges, so subsequent processing and changes made by a consumer cannot affect one another.
+Every accepted observation advances `asOf`, including observations that leave the reported temperature ranges unchanged. The timestamp does not establish when each station last reported or when its individual high and low temperatures occurred.
 
-A reset acknowledges the latest accepted observation timestamp and clears the aggregation.
+The processor relies on the specified guarantee that observation timestamps increase strictly throughout the stream.
 
-### Interpreting `asOf`
-
-`asOf` represents the latest accepted observation timestamp across all stations since the last reset. An observation can advance this timestamp without changing any reported temperature.
-
-Stations may report at different times. A snapshot therefore establishes the latest observation received across the aggregation, but cannot establish the freshness of each individual station's data or when its extrema occurred.
-
-### Computational characteristics
-
-`S` is the number of active stations.
-
-| Operation | Complexity |
-|---|---:|
-| Process an observation | O(1) average |
-| Construct a snapshot | O(S) |
-| Clear the aggregation | O(S) |
-| Retained aggregation state | O(S) |
-
-Snapshot construction and serialization require additional temporary memory. The application introduces no additional production dependencies.
-
-## Data handling
-
-The processor relies on the specified guarantee of increasing observation timestamps. It preserves input order without attempting to reorder, deduplicate or repair incoming data.
+### Input handling
 
 | Input | Behavior |
 |---|---|
-| Invalid required sample fields, including non-finite temperatures and Boolean numeric values | Issue a warning and continue without changing station ranges or `asOf` |
-| Repeated or unusual finite temperatures | Accept without imposing arbitrary thresholds |
+| Invalid required sample fields, including non-finite temperatures and Boolean values in numeric fields | Issue a warning and continue without changing station ranges or `asOf` |
+| Repeated or unusual finite temperatures | Accept without imposing arbitrary temperature thresholds |
 | Additional unused fields | Ignore |
-| Control request with no active observations | Ignore |
+| Control message with no active observations | Ignore without evaluating the command |
 | Unknown message type | Raise an informative exception |
 | Unknown control command with active observations | Raise an informative exception |
-| Malformed JSON | Fail during decoding |
+| Input rejected by Python's JSON decoder | Fail during decoding |
 
-Diagnostics remain separate from standard output.
+Python's default JSON decoder accepts certain nonstandard numeric literals, including `NaN` and `Infinity`. Temperature validation subsequently rejects these values.
 
-## Worked example and reconciliation
+Diagnostics are kept separate from standard output.
 
-The included [input stream](examples/walkthrough/input.jsonl) contains 18 synthetic messages and produces [six responses](examples/walkthrough/output.jsonl).
+### Computational characteristics
 
-Compare the snapshots requested at inputs 5 and 7.
+With `S` active stations, retained aggregation state scales with the number of stations, independently of the number of observations received.
+
+| Operation | Complexity |
+|---|---|
+| Process an observation | O(1) average |
+| Construct a snapshot | O(S) |
+| Clear the aggregation | O(S) |
+| Retain aggregation state | O(S) |
+
+Snapshot construction and serialization require additional temporary memory.
+
+## Worked example and independent verification
+
+The walkthrough contains an [input stream](examples/walkthrough/input.jsonl) of 18 synthetic messages and six [expected responses](examples/walkthrough/output.jsonl), comprising five snapshots and one reset acknowledgement.
+
+Consider inputs 5–7.
 
 | Input | Event | Foster range | Oak Street range | Reporting timestamp |
-|---:|---|---|---|---|
+|---|---|---|---|---|
 | 5 | Snapshot | 28–35°F | 42–42°F | Latest observation at input 4 |
 | 6 | Foster reports 31°F | 28–35°F | 42–42°F | Advances by 60,000 ms |
 | 7 | Snapshot | 28–35°F | 42–42°F | Latest observation at input 6 |
 
-Both snapshots report identical temperature ranges. Comparing temperatures alone would therefore overlook an incorrect reporting timestamp.
+The two snapshots contain identical temperature ranges. A comparison limited to reported temperatures would therefore overlook an incorrect reporting timestamp.
 
-The walkthrough also demonstrates consecutive snapshots, a reset, ignored controls during an empty aggregation and the establishment of a new reporting period.
+The walkthrough also demonstrates consecutive snapshots, a reset, ignored controls while the aggregation is empty and the establishment of a new reporting period.
 
-### Reproducing the reconciliation
+### Independent reconciliation
 
-The accompanying [reconciliation example](examples/walkthrough/reconcile.py) uses Python's standard-library SQLite interface to calculate expected results independently from the underlying observations and compare them with the application's responses.
+The [reconciliation example](examples/walkthrough/reconcile.py) uses Python's standard-library SQLite interface to calculate expected responses from the observations available at each control request, respecting reset boundaries.
 
-The application maintains running extrema as observations arrive. The reconciliation reconstructs each report from the history available at the corresponding control request, accounting for reset boundaries.
+It invokes the application and compares the resulting responses against this independent calculation. SQLite is used exclusively for verification.
 
-This provides a second calculation method for verifying both the reported temperatures and their temporal context.
-
-The example requires no additional dependencies. SQLite is used exclusively for evaluation.
-
-## Optional recording
-
-A snapshot requires each station's high and low temperatures and the latest accepted observation timestamp across all stations. Investigating a discrepancy in that snapshot may require the sequence of observations that produced it.
-
-I included optional recording to support historical reconstruction, investigation of rejected observations and reconciliation of reported results.
-
-Recording is disabled by default. Enabling `--record` creates two local JSON Lines ledgers under `.weather-runs/<run-id>/`.
-
-| Ledger | Recorded information |
+| Verification | Result |
 |---|---|
-| [Input example](examples/walkthrough/input-ledger.jsonl) | Run identifier, input sequence and original message text |
-| [Output example](examples/walkthrough/output-ledger.jsonl) | Run identifier, output sequence, triggering input sequence and complete response |
+| Automated processor tests | 20/20 passed |
+| Pylint | Passed |
+| mypy | Passed |
+| Independent SQLite reconciliation | 6/6 responses matched |
+| Comparison with the included expected output | Byte-identical |
 
-Within a run, matching `output.inputSequence` to `input.sequence` identifies the control request responsible for a response. Reviewing preceding observations back to the applicable reset boundary allows the reported values to be reconstructed.
+## Supplementary evaluation and design decisions
 
-I prioritized continued reporting over recording availability. A recording write failure generates a warning and disables recording while processing continues.
+The following investigations were conducted during development against earlier implementations. The final application retains the aggregation logic evaluated in these investigations. The larger datasets and evaluation tools remain outside this submission, and the full evaluation was not repeated following the removal of optional recording.
 
-Recording uses buffered local writes. Storage failures or abrupt termination can leave incomplete records. The ledgers document application output without confirming downstream receipt, and recorded files require separate retention management.
+### Historical data and reconciliation
 
-## Testing and evaluation
+The evaluation included 10,293 Chicago Park District observations from the summers of 2017 and 2025, obtained from the City of Chicago open data portal (dataset `k7hf-8y75`).
 
-All 27 automated tests passed, along with Pylint and mypy checks. The supporting generator also passed separate linting and type checks.
+Preparation involved converting Celsius temperatures to Fahrenheit, interpreting source timestamps as Chicago local summer time and converting them to UTC milliseconds. Simultaneous observations received deterministic offsets of up to two milliseconds to satisfy the required ordering guarantee. These adjustments establish a simulation order and convey no additional precision in the source data. Snapshot and reset requests were introduced synthetically.
 
-### Supplementary reconciliation
+Across four evaluation datasets containing 90,272 input messages, all 6,629 responses agreed with the independent SQLite calculation. The included walkthrough demonstrates the same reconciliation methodology on a smaller dataset.
 
-The historical calculation methodology demonstrated in the walkthrough was also applied across four evaluation datasets during development.
+### Memory usage
 
-The comparison covered response ordering, message types, reporting timestamps, station membership and reported temperatures.
+With 100 active stations, traced live Python allocations before the first snapshot remained approximately 20 KB as the observation count increased from 10,000 to one million.
 
-| Dataset | Input messages | Snapshots | Reset acknowledgements |
-|---|---:|---:|---:|
-| Curated walkthrough | 18 | 5 | 1 |
-| Seeded simulation | 25,000 | 1,439 | 223 |
-| Chicago historical replay | 14,704 | 4,229 | 182 |
-| Regular synthetic stream | 50,550 | 500 | 50 |
-| **Total** | **90,272** | **6,173** | **456** |
+In a separate simulation with 10,000 active stations, releasing completed snapshot references and removing unused station-level timestamps reduced retained allocations between snapshots from approximately 4.07 MB to 1.54 MB.
 
-All **6,629 responses** agreed with the independent SQLite calculation, including 59,105 station-level high and low pairs.
+These measurements describe live Python allocations at specific points during processing. They exclude any assessment of total process memory or peak consumption.
 
-Standard output was byte-identical with recording enabled and disabled across all four datasets. Ledger contents, control associations and replay from recorded inputs were also verified.
+### Historical reconstruction
 
-The included reconciliation example covers the 18-message walkthrough. The larger evaluation datasets and supplementary verification tools were used locally and are excluded from the deliverable.
+Incremental aggregation discards the sequence of observations underlying each reported result. Investigating a discrepancy may therefore require information beyond the snapshot itself.
 
-### Historical Chicago observations
+I initially included optional recording of incoming messages and generated responses. Enabling recording reduced throughput by approximately 52–55% across three measured workloads. I removed this functionality after evaluating its processing cost and where responsibility for historical capture should reside.
 
-The Chicago replay incorporated 10,293 historical Chicago Park District observations from the summers of 2017 and 2025, sourced from the City of Chicago open data portal, dataset `k7hf-8y75`.
-
-Temperatures were converted from Celsius to Fahrenheit. Source timestamps were interpreted as Chicago local summer time and converted to UTC milliseconds.
-
-Observations sharing a timestamp received deterministic offsets of up to two milliseconds to satisfy the ordering requirement. These offsets were synthetic, as were the snapshot and reset requests. The resulting replay contained 14,704 messages.
-
-### Memory and recording overhead
-
-With 100 active stations, traced live Python allocations before the first snapshot remained approximately 20 KB as observation counts increased from 10,000 to one million. This is consistent with retained aggregation state scaling with station count.
-
-In a separate simulation of 10,000 active stations, releasing completed snapshot references and removing unused station-level timestamps reduced retained Python allocations between snapshots from approximately 4.07 MB to 1.54 MB (62%), without changing reporting behavior.
-
-Enabling both ledgers reduced throughput by approximately **52–55%** across three measured workloads. For the Chicago replay, median application processing time increased from 34.22 ms to 70.60 ms.
-
-Measurements used four alternating local runs per configuration and included buffered writes through file closure. They excluded interpreter startup, input generation, network delivery and durable disk synchronization.
-
-The measured cost informed the decision to keep recording optional, allowing its investigative value to be weighed against workload-specific processing and storage requirements.
+In a system with multiple consumers, retaining the complete ordered input stream upstream, including control messages, could support reconstruction using the same processing logic and initial state. Replay alone cannot establish whether the original input was complete, whether a response was successfully emitted or whether it reached its intended consumer.
 
 ## Development and AI assistance
 
-I interpreted the assessment requirements and defined the architecture, data-handling policies and operational trade-offs. I directed the evaluation and reviewed its findings to determine which changes to retain.
+I interpreted the requirements, defined the application architecture and data-handling policies, and directed the supplementary evaluation. I reviewed the findings and determined which design changes to retain.
 
-OpenAI Codex implemented the application and automated tests under my direction and performed the supplementary reconciliation and performance evaluations. I also used AI to draft and review this documentation.
+OpenAI Codex implemented the application and automated tests under my direction and performed the supplementary data preparation, reconciliation and performance evaluations. Claude independently reviewed an earlier implementation and informed the final scope refinements. I also used AI assistance to draft and review this documentation.
 
 ---
 

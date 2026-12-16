@@ -6,11 +6,5 @@ __pycache__
 reports
 .coverage
 
-# Local input and output ledgers
-/.weather-runs/
-
 # Added by codespaces
 oryx-build-commands.txt
-
-# Reproducible large example data
-/examples/simulation/

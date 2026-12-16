@@ -1,0 +1,19 @@
+input_sequence,type,command,station_name,timestamp_ms,temperature_f,result,output_sequence,as_of_ms,station_count,output_json
+1,control,snapshot,,,,ignored,,,,
+2,sample,,Foster Weather Station,1672531200000,35.0,accepted,,,,
+3,sample,,Oak Street Weather Station,1672531260000,42.0,accepted,,,,
+4,sample,,Foster Weather Station,1672531320000,28.0,accepted,,,,
+5,control,snapshot,,,,snapshot,1,1672531320000,2,"{""type"":""snapshot"",""asOf"":1672531320000,""stations"":{""Foster Weather Station"":{""high"":35.0,""low"":28.0},""Oak Street Weather Station"":{""high"":42.0,""low"":42.0}}}"
+6,sample,,Foster Weather Station,1672531380000,31.0,accepted,,,,
+7,control,snapshot,,,,snapshot,2,1672531380000,2,"{""type"":""snapshot"",""asOf"":1672531380000,""stations"":{""Foster Weather Station"":{""high"":35.0,""low"":28.0},""Oak Street Weather Station"":{""high"":42.0,""low"":42.0}}}"
+8,sample,,Oak Street Weather Station,1672531440000,42.0,accepted,,,,
+9,sample,,63rd Street Weather Station,1672531500000,-1.5,accepted,,,,
+10,sample,,Oak Street Weather Station,1672531560000,46.0,accepted,,,,
+11,control,snapshot,,,,snapshot,3,1672531560000,3,"{""type"":""snapshot"",""asOf"":1672531560000,""stations"":{""Foster Weather Station"":{""high"":35.0,""low"":28.0},""Oak Street Weather Station"":{""high"":46.0,""low"":42.0},""63rd Street Weather Station"":{""high"":-1.5,""low"":-1.5}}}"
+12,control,snapshot,,,,snapshot,4,1672531560000,3,"{""type"":""snapshot"",""asOf"":1672531560000,""stations"":{""Foster Weather Station"":{""high"":35.0,""low"":28.0},""Oak Street Weather Station"":{""high"":46.0,""low"":42.0},""63rd Street Weather Station"":{""high"":-1.5,""low"":-1.5}}}"
+13,control,reset,,,,reset,5,1672531560000,,"{""type"":""reset"",""asOf"":1672531560000}"
+14,control,reset,,,,ignored,,,,
+15,control,snapshot,,,,ignored,,,,
+16,sample,,Foster Weather Station,1672531620000,26.0,accepted,,,,
+17,sample,,Foster Weather Station,1672531680000,29.0,accepted,,,,
+18,control,snapshot,,,,snapshot,6,1672531680000,1,"{""type"":""snapshot"",""asOf"":1672531680000,""stations"":{""Foster Weather Station"":{""high"":29.0,""low"":26.0}}}"

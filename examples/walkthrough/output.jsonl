@@ -1,0 +1,6 @@
+{"type": "snapshot", "asOf": 1672531320000, "stations": {"Foster Weather Station": {"high": 35.0, "low": 28.0}, "Oak Street Weather Station": {"high": 42.0, "low": 42.0}}}
+{"type": "snapshot", "asOf": 1672531380000, "stations": {"Foster Weather Station": {"high": 35.0, "low": 28.0}, "Oak Street Weather Station": {"high": 42.0, "low": 42.0}}}
+{"type": "snapshot", "asOf": 1672531560000, "stations": {"Foster Weather Station": {"high": 35.0, "low": 28.0}, "Oak Street Weather Station": {"high": 46.0, "low": 42.0}, "63rd Street Weather Station": {"high": -1.5, "low": -1.5}}}
+{"type": "snapshot", "asOf": 1672531560000, "stations": {"Foster Weather Station": {"high": 35.0, "low": 28.0}, "Oak Street Weather Station": {"high": 46.0, "low": 42.0}, "63rd Street Weather Station": {"high": -1.5, "low": -1.5}}}
+{"type": "reset", "asOf": 1672531560000}
+{"type": "snapshot", "asOf": 1672531680000, "stations": {"Foster Weather Station": {"high": 29.0, "low": 26.0}}}

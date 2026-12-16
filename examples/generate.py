@@ -1,7 +1,6 @@
-"""Rebuild the synthetic JSONL feed, current processor output and paired CSV."""
+"""Generate a repeatable JSON Lines feed and its weather responses."""
 
 import argparse
-import csv
 import json
 from pathlib import Path
 import random
@@ -27,47 +26,19 @@ def events(count: int, seed: int) -> Iterator[dict[str, Any]]:
 
 
 def generate(directory: Path, count: int, seed: int) -> None:
-    """Stream one row per input, including controls that produced no response."""
+    """Save each event as the processor consumes it, then write any responses."""
     directory.mkdir(parents=True, exist_ok=True)
-    columns = [
-        "input_sequence", "type", "command", "station_name", "timestamp_ms",
-        "temperature_f", "result", "output_sequence", "as_of_ms", "station_count", "output_json",
-    ]
     with (
         (directory / "input.jsonl").open("w", encoding="utf-8") as feed,
         (directory / "output.jsonl").open("w", encoding="utf-8") as output,
-        (directory / "ledger.csv").open("w", encoding="utf-8", newline="") as ledger,
     ):
-        writer = csv.DictWriter(ledger, fieldnames=columns)
-        writer.writeheader()
-        row: dict[str, Any] = {}
-
         def inputs() -> Iterator[dict[str, Any]]:
-            for sequence, event in enumerate(events(count, seed), start=1):
+            for event in events(count, seed):
                 feed.write(json.dumps(event, separators=(",", ":")) + "\n")
-                row.clear()
-                row.update(
-                    input_sequence=sequence,
-                    type=event["type"],
-                    command=event.get("command"),
-                    station_name=event.get("stationName"),
-                    timestamp_ms=event.get("timestamp"),
-                    temperature_f=event.get("temperature"),
-                    result="accepted" if event["type"] == "sample" else "ignored",
-                )
-                # The processor emits any response before it requests the next input.
                 yield event
-                writer.writerow(row)
 
-        for sequence, response in enumerate(process_events(inputs()), start=1):
+        for response in process_events(inputs()):
             output.write(json.dumps(response) + "\n")
-            row.update(
-                result=response["type"],
-                output_sequence=sequence,
-                as_of_ms=response["asOf"],
-                station_count=len(response["stations"]) if "stations" in response else None,
-                output_json=json.dumps(response, separators=(",", ":")),
-            )
 
 
 def main() -> None:

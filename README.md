@@ -1,5 +1,191 @@
-
 # Aquatic's Streaming Python Test
+
+## Implementation overview
+
+The application processes a continuous stream of weather observations from Chicago beach stations and reports the highest and lowest temperatures observed at each station on request.
+
+The live processor maintains the information required to produce the current report. Optional recording preserves the underlying observations and responses for investigation. A separate historical calculation supports independent verification of the reported results.
+
+## Running the application
+
+Run these commands from the repository root using the supplied Python 3.11 environment.
+
+**Run the automated tests, linting and type checks**
+
+```bash
+make test
+```
+
+**Process the included walkthrough**
+
+```bash
+venv/bin/python -m interview < examples/walkthrough/input.jsonl
+```
+
+**Process the same walkthrough with recording enabled**
+
+```bash
+venv/bin/python -m interview --record < examples/walkthrough/input.jsonl
+```
+
+**Reconcile the walkthrough against an independent SQLite calculation**
+
+```bash
+venv/bin/python examples/walkthrough/reconcile.py
+```
+
+**Generate a reproducible synthetic dataset**
+
+```bash
+venv/bin/python -m examples.generate
+```
+
+The [generator](examples/generate.py) defaults to 25,000 messages across 30 possible stations using seed `357`. It accepts `--count` and `--seed` and writes input and output files to `examples/simulation/`.
+
+The generated responses illustrate application behavior. Independent verification is demonstrated separately in the walkthrough.
+
+## Processing and reporting
+
+`process_events` remains a lazy generator, consuming messages in the order received. Each invocation maintains independent state.
+
+The first accepted observation establishes both the high and low for a station. Subsequent observations update the applicable values. Snapshots contain independent copies of the reported ranges, so subsequent processing and changes made by a consumer cannot affect one another.
+
+A reset acknowledges the latest accepted observation timestamp and clears the aggregation.
+
+### Interpreting `asOf`
+
+`asOf` represents the latest accepted observation timestamp across all stations since the last reset. An observation can advance this timestamp without changing any reported temperature.
+
+Stations may report at different times. A snapshot therefore establishes the latest observation received across the aggregation, but cannot establish the freshness of each individual station's data or when its extrema occurred.
+
+### Computational characteristics
+
+`S` is the number of active stations.
+
+| Operation | Complexity |
+|---|---:|
+| Process an observation | O(1) average |
+| Construct a snapshot | O(S) |
+| Clear the aggregation | O(S) |
+| Retained aggregation state | O(S) |
+
+Snapshot construction and serialization require additional temporary memory. The application introduces no additional production dependencies.
+
+## Data handling
+
+The processor relies on the specified guarantee of increasing observation timestamps. It preserves input order without attempting to reorder, deduplicate or repair incoming data.
+
+| Input | Behavior |
+|---|---|
+| Invalid required sample fields, including non-finite temperatures and Boolean numeric values | Issue a warning and continue without changing station ranges or `asOf` |
+| Repeated or unusual finite temperatures | Accept without imposing arbitrary thresholds |
+| Additional unused fields | Ignore |
+| Control request with no active observations | Ignore |
+| Unknown message type | Raise an informative exception |
+| Unknown control command with active observations | Raise an informative exception |
+| Malformed JSON | Fail during decoding |
+
+Diagnostics remain separate from standard output.
+
+## Worked example and reconciliation
+
+The included [input stream](examples/walkthrough/input.jsonl) contains 18 synthetic messages and produces [six responses](examples/walkthrough/output.jsonl).
+
+Compare the snapshots requested at inputs 5 and 7.
+
+| Input | Event | Foster range | Oak Street range | Reporting timestamp |
+|---:|---|---|---|---|
+| 5 | Snapshot | 28–35°F | 42–42°F | Latest observation at input 4 |
+| 6 | Foster reports 31°F | 28–35°F | 42–42°F | Advances by 60,000 ms |
+| 7 | Snapshot | 28–35°F | 42–42°F | Latest observation at input 6 |
+
+Both snapshots report identical temperature ranges. Comparing temperatures alone would therefore overlook an incorrect reporting timestamp.
+
+The walkthrough also demonstrates consecutive snapshots, a reset, ignored controls during an empty aggregation and the establishment of a new reporting period.
+
+### Reproducing the reconciliation
+
+The accompanying [reconciliation example](examples/walkthrough/reconcile.py) uses Python's standard-library SQLite interface to calculate expected results independently from the underlying observations and compare them with the application's responses.
+
+The application maintains running extrema as observations arrive. The reconciliation reconstructs each report from the history available at the corresponding control request, accounting for reset boundaries.
+
+This provides a second calculation method for verifying both the reported temperatures and their temporal context.
+
+The example requires no additional dependencies. SQLite is used exclusively for evaluation.
+
+## Optional recording
+
+A snapshot requires each station's high and low temperatures and the latest accepted observation timestamp across all stations. Investigating a discrepancy in that snapshot may require the sequence of observations that produced it.
+
+I included optional recording to support historical reconstruction, investigation of rejected observations and reconciliation of reported results.
+
+Recording is disabled by default. Enabling `--record` creates two local JSON Lines ledgers under `.weather-runs/<run-id>/`.
+
+| Ledger | Recorded information |
+|---|---|
+| [Input example](examples/walkthrough/input-ledger.jsonl) | Run identifier, input sequence and original message text |
+| [Output example](examples/walkthrough/output-ledger.jsonl) | Run identifier, output sequence, triggering input sequence and complete response |
+
+Within a run, matching `output.inputSequence` to `input.sequence` identifies the control request responsible for a response. Reviewing preceding observations back to the applicable reset boundary allows the reported values to be reconstructed.
+
+I prioritized continued reporting over recording availability. A recording write failure generates a warning and disables recording while processing continues.
+
+Recording uses buffered local writes. Storage failures or abrupt termination can leave incomplete records. The ledgers document application output without confirming downstream receipt, and recorded files require separate retention management.
+
+## Testing and evaluation
+
+All 27 automated tests passed, along with Pylint and mypy checks. The supporting generator also passed separate linting and type checks.
+
+### Supplementary reconciliation
+
+The historical calculation methodology demonstrated in the walkthrough was also applied across four evaluation datasets during development.
+
+The comparison covered response ordering, message types, reporting timestamps, station membership and reported temperatures.
+
+| Dataset | Input messages | Snapshots | Reset acknowledgements |
+|---|---:|---:|---:|
+| Curated walkthrough | 18 | 5 | 1 |
+| Seeded simulation | 25,000 | 1,439 | 223 |
+| Chicago historical replay | 14,704 | 4,229 | 182 |
+| Regular synthetic stream | 50,550 | 500 | 50 |
+| **Total** | **90,272** | **6,173** | **456** |
+
+All **6,629 responses** agreed with the independent SQLite calculation, including 59,105 station-level high and low pairs.
+
+Standard output was byte-identical with recording enabled and disabled across all four datasets. Ledger contents, control associations and replay from recorded inputs were also verified.
+
+The included reconciliation example covers the 18-message walkthrough. The larger evaluation datasets and supplementary verification tools were used locally and are excluded from the deliverable.
+
+### Historical Chicago observations
+
+The Chicago replay incorporated 10,293 historical Chicago Park District observations from the summers of 2017 and 2025, sourced from the City of Chicago open data portal, dataset `k7hf-8y75`.
+
+Temperatures were converted from Celsius to Fahrenheit. Source timestamps were interpreted as Chicago local summer time and converted to UTC milliseconds.
+
+Observations sharing a timestamp received deterministic offsets of up to two milliseconds to satisfy the ordering requirement. These offsets were synthetic, as were the snapshot and reset requests. The resulting replay contained 14,704 messages.
+
+### Memory and recording overhead
+
+With 100 active stations, traced live Python allocations before the first snapshot remained approximately 20 KB as observation counts increased from 10,000 to one million. This is consistent with retained aggregation state scaling with station count.
+
+In a separate simulation of 10,000 active stations, releasing completed snapshot references and removing unused station-level timestamps reduced retained Python allocations between snapshots from approximately 4.07 MB to 1.54 MB (62%), without changing reporting behavior.
+
+Enabling both ledgers reduced throughput by approximately **52–55%** across three measured workloads. For the Chicago replay, median application processing time increased from 34.22 ms to 70.60 ms.
+
+Measurements used four alternating local runs per configuration and included buffered writes through file closure. They excluded interpreter startup, input generation, network delivery and durable disk synchronization.
+
+The measured cost informed the decision to keep recording optional, allowing its investigative value to be weighed against workload-specific processing and storage requirements.
+
+## Development and AI assistance
+
+I interpreted the assessment requirements and defined the architecture, data-handling policies and operational trade-offs. I directed the evaluation and reviewed its findings to determine which changes to retain.
+
+OpenAI Codex implemented the application and automated tests under my direction and performed the supplementary reconciliation and performance evaluations. I also used AI to draft and review this documentation.
+
+---
+
+<details>
+<summary><strong>Original assessment instructions</strong></summary>
 
 Thank you for taking the time to apply for a position at Aquatic Capital Management. Please solve the problem described below, and submit your solution. We expect that solving it will take you an hour or two. Here are some criteria we'll use to evaluate your solution:
 
@@ -98,7 +284,7 @@ In response to this, your program should output a message confirming that the da
 ```
 
 ### Important Details
-* Do not change the signature of the `process_events` function in the [weather](./solution/weather.py) module. This is used to grade your solution.
+* Do not change the signature of the `process_events` function in the [weather](./interview/weather.py) module. This is used to grade your solution.
 * If the program encounters an unknown message type, it should raise an informative exception
 * `process_events` must remain a [generator](https://wiki.python.org/moin/Generators) which lazily evaluates the input. Do not hold all the input data in memory.
 * You should handle messages in any order. Control messages received when no sample data is present (at program start or after a `reset`) should be ignored.
@@ -109,3 +295,5 @@ In response to this, your program should output a message confirming that the da
 This repository includes development tools that can install Python environments, run unit tests and linters, and other tasks. These tools are similar to those we use in research and trading systems at Aquatic. We've provided it to you to make this problem easier to solve, and using these tools effectively is part of the interview process.
 
 The main interface to these tools is the [Makefile](./Makefile), which provides a number of useful targets. Running [make](https://en.wikipedia.org/wiki/Make_(software)) with no arguments in the root of the repository will list the available targets, and running `make <target name>` will execute that target. We expect that running these make targets on a Linux or OSX computer will automatically install whatever tools are necessary for the target. If you encounter problems while running these tools, do your best to troubleshoot them on your own. If you believe the problem to be an issue with the repository, feel free to contact us.
+
+</details>

@@ -9,20 +9,18 @@ LOGGER = logging.getLogger(__name__)
 
 
 class Station:
-    """Track the most recent occurrence of each extreme since the last reset."""
+    """Keep only the highest and lowest temperatures since the last reset."""
 
-    __slots__ = ("high", "low", "high_at", "low_at")
+    __slots__ = ("high", "low")
 
-    def __init__(self, temperature: float, timestamp: int) -> None:
+    def __init__(self, temperature: float) -> None:
         self.high = self.low = temperature
-        self.high_at = self.low_at = timestamp
 
-    def observe(self, temperature: float, timestamp: int) -> None:
-        # A repeated reading can match both extremes.
+    def observe(self, temperature: float) -> None:
         if temperature >= self.high:
-            self.high, self.high_at = temperature, timestamp
+            self.high = temperature
         if temperature <= self.low:
-            self.low, self.low_at = temperature, timestamp
+            self.low = temperature
 
 
 def _read_sample(event: dict[str, Any]) -> tuple[str, int, float]:
@@ -55,9 +53,9 @@ def process_events(events: Iterable[dict[str, Any]]) -> Generator[dict[str, Any]
                 continue
 
             if name in stations:
-                stations[name].observe(temperature, timestamp)
+                stations[name].observe(temperature)
             else:
-                stations[name] = Station(temperature, timestamp)
+                stations[name] = Station(temperature)
             as_of = timestamp
             continue
 

@@ -94,6 +94,24 @@ def test_disk_full_during_recording_does_not_interrupt_responses(
     files.return_value.write.assert_called_once()
 
 
+def test_output_write_failure_preserves_current_and_later_responses(
+    tmp_path, monkeypatch, capsys, caplog
+) -> None:
+    stream = STREAM + (
+        '{"type":"sample","stationName":"B","timestamp":2,"temperature":42.0}\n'
+        '{"type":"control","command":"snapshot"}\n'
+    )
+    plain = run_cli(monkeypatch, capsys, tmp_path, stream=stream)
+    # Record the first snapshot, fail on the reset, then expect the next snapshot on stdout.
+    outputs = mock_open().return_value
+    outputs.write.side_effect = [None, OSError("output disk full")]
+    with patch.object(Path, "open", side_effect=[io.StringIO(), outputs]):
+        assert run_cli(monkeypatch, capsys, tmp_path, record=True, stream=stream) == plain
+    assert outputs.write.call_count == 2
+    assert "output disk full" in caplog.text
+    assert caplog.text.count("Recording disabled") == 1
+
+
 def test_buffered_write_failure_at_close_is_reported(tmp_path, monkeypatch, capsys, caplog) -> None:
     plain = run_cli(monkeypatch, capsys, tmp_path)
     files = mock_open()

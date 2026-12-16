@@ -44,14 +44,27 @@ def test_interleaved_stations_and_non_extreme_latest_sample() -> None:
     ]
 
 
-def test_ties_track_the_latest_occurrence_of_each_extreme() -> None:
-    station = weather.Station(10, 1)
-    station.observe(10, 2)
-    assert (station.high_at, station.low_at) == (2, 2)
-    station.observe(15, 3)
-    station.observe(10, 4)
-    station.observe(12, 5)
-    assert (station.high_at, station.low_at) == (3, 4)
+def test_repeated_extremes_advance_as_of_without_changing_the_range() -> None:
+    events = [
+        sample("A", 1, 10), sample("A", 2, 10), SNAPSHOT,
+        sample("A", 3, 15), sample("A", 4, 15), sample("A", 5, 10), SNAPSHOT,
+    ]
+    assert list(weather.process_events(events)) == [
+        {"type": "snapshot", "asOf": 2, "stations": {"A": {"high": 10, "low": 10}}},
+        {"type": "snapshot", "asOf": 5, "stations": {"A": {"high": 15, "low": 10}}},
+    ]
+
+
+def test_interleaved_streams_keep_independent_station_state() -> None:
+    first = weather.process_events([sample("A", 1, 50), SNAPSHOT, RESET])
+    second = weather.process_events([sample("A", 2, 10), SNAPSHOT, sample("A", 3, 20), SNAPSHOT])
+
+    assert next(first)["stations"]["A"] == {"high": 50, "low": 50}
+    assert next(second)["stations"]["A"] == {"high": 10, "low": 10}
+    assert next(first) == {"type": "reset", "asOf": 1}
+    assert next(second) == {
+        "type": "snapshot", "asOf": 3, "stations": {"A": {"high": 20, "low": 10}}
+    }
 
 
 def test_empty_controls_and_reset_boundaries() -> None:

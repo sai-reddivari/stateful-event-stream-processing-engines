@@ -73,6 +73,7 @@ def test_snapshots_are_independent_in_both_directions() -> None:
     assert first["asOf"] == 0
     first["stations"]["A"]["low"] = -99
     second, third, _ = responses
+    assert first["stations"] == {"A": {"high": 5, "low": -99}}
     assert second["stations"] == {"A": {"high": 5, "low": 5}}
     assert third["stations"] == {"A": {"high": 6, "low": 5}}
 
@@ -99,6 +100,13 @@ def test_unknown_type_raises_when_reached_even_without_samples() -> None:
         next(responses)
 
 
+def test_unknown_type_after_a_snapshot_raises_only_when_consumed() -> None:
+    responses = weather.process_events([sample("A", 1, 5), SNAPSHOT, {"type": "other"}])
+    assert next(responses)["type"] == "snapshot"
+    with pytest.raises(ValueError, match=r"other.*Please verify input\."):
+        next(responses)
+
+
 def test_unknown_command_with_samples() -> None:
     events = [sample("A", 1, 1), {"type": "control", "command": "unexpected"}]
     with pytest.raises(ValueError, match="unexpected"):
@@ -111,8 +119,11 @@ def test_unknown_command_with_samples() -> None:
         ("stationName", "  "),
         ("stationName", None),
         ("timestamp", True),
+        ("timestamp", 2.5),
         ("temperature", None),
         ("temperature", False),
+        ("temperature", "40"),
+        ("temperature", float("nan")),
         ("temperature", float("inf")),
     ],
 )

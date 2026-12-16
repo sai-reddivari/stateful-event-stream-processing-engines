@@ -34,6 +34,8 @@ def main() -> None:
             print(json.dumps(response), flush=True)
             if recorder is not None:
                 recorder.record_output(response)
+            # Release a potentially large snapshot before waiting for the next control.
+            del response
 
 
 if __name__ == "__main__":

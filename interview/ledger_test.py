@@ -55,6 +55,25 @@ def test_recording_preserves_output_and_correlates_controls(tmp_path, monkeypatc
     assert all(row["runId"] == run.name for row in inputs + outputs)
 
 
+def test_rejected_sample_stays_in_input_history_only(tmp_path, monkeypatch, capsys, caplog) -> None:
+    rejected = '{"type":"sample","stationName":"A","timestamp":2,"temperature":null}\n'
+    stream = (
+        '{"type":"sample","stationName":"A","timestamp":1,"temperature":35}\n'
+        + rejected
+        + '{"type":"control","command":"snapshot"}\n'
+    )
+    output = run_cli(monkeypatch, capsys, tmp_path, record=True, stream=stream)
+    assert "Skipping sample at input 2" in caplog.text
+    assert json.loads(output) == {
+        "type": "snapshot", "asOf": 1, "stations": {"A": {"high": 35, "low": 35}}
+    }
+    run, = tmp_path.iterdir()
+    assert read_entries(run / "input.jsonl")[1]["raw"] == rejected
+    response, = read_entries(run / "output.jsonl")
+    assert response["inputSequence"] == 3
+    assert response["response"] == json.loads(output)
+
+
 def test_unavailable_storage_warns_and_continues(tmp_path, monkeypatch, capsys, caplog) -> None:
     blocked = tmp_path / "file"
     blocked.touch()
